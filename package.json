@@ -8,6 +8,8 @@
     "start": "next start"
   },
   "dependencies": {
+    "@upstash/redis": "^1.36.2",
+    "bull": "^4.16.5",
     "file-saver": "^2.0.5",
     "googleapis": "^166.0.0",
     "jspdf": "^3.0.4",

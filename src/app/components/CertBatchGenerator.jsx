@@ -1,23 +1,73 @@
 // components/CertBatchGenerator.jsx
 import React, { useState, useRef } from "react";
-import * as XLSX from 'xlsx/xlsx.mjs';
+import * as XLSX from "xlsx/xlsx.mjs";
 import JSZip from "jszip";
 import { saveAs } from "file-saver";
 
 export default function CertBatchGenerator() {
   const [bgDataUrl, setBgDataUrl] = useState(null);
-  const [rows, setRows] = useState([]); 
+  const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [sendingEmails, setSendingEmails] = useState(false);
 
-  // --- UPDATED DEFAULTS FOR A4 (Points) ---
-  // A4 Landscape is 842pt wide x 595pt high.
-  const [nameX, setNameX] = useState(0); // 0 triggers automatic centering
-  const [nameY, setNameY] = useState(300); // Vertically near middle (595/2 is ~297)
-  
-  const [fontSize, setFontSize] = useState(24); // Smaller font for A4 points
-  const [fontName, setFontName] = useState("times"); 
+  const [nameX, setNameX] = useState(0);
+  const [nameY, setNameY] = useState(300);
+  const [fontSize, setFontSize] = useState(24);
+  const [fontName, setFontName] = useState("times");
   const [fontStyle, setFontStyle] = useState("normal");
+  const [processingCron, setProcessingCron] = useState(false);
+  const [selectedMessage, setSelectedMessage] = useState("message1");
   const bgImgRef = useRef(null);
+
+  // Predefined email messages
+  const messages = {
+    message1: {
+      name: "Default Certificate Message",
+      subject: "Certificate of Appreciation - Gryphon Academy Training",
+      html: (name) => `
+        <div style="font-family: sans-serif; padding: 0; margin: 0; max-width: 600px;">
+          <p>Dear <strong>${name}</strong>,</p>
+          
+          <p>We are thrilled to present you with your <strong>digital certificate</strong> in recognition of your successful completion of the training program at <strong>Gryphon Academy</strong>. This certificate is a testament to your skills and expertise, which you have diligently cultivated during your time with us.</p>
+          
+          <p>We believe that this accomplishment will serve as a stepping stone toward a brighter and more promising future in your chosen field. The skills you've gained will not only open doors to new opportunities but also empower you to stand out in a competitive job market.</p>
+          
+          <p>Wishing you all the best in your future endeavors!</p>
+          
+          <p style="margin-top: 30px;">
+            Warm regards,<br>
+            <strong>Gryphon Academy Team</strong>
+          </p>
+          
+          <hr style="margin-top: 30px; border: none; border-top: 1px solid #eee;">
+          <p style="font-size: 12px; color: #666;">Please find your certificate attached to this email.</p>
+        </div>
+      `,
+    },
+    message2: {
+      name: "Congratulations Message",
+      subject: "Congratulations on Your Achievement! - Gryphon Academy",
+      html: (name) => `
+        <div style="font-family: sans-serif; padding: 0; margin: 0; max-width: 600px;">
+          <p>Hi <strong>${name}</strong>,</p>
+          
+          <p>🎉 Congratulations! You've successfully completed your training at Gryphon Academy!</p>
+          
+          <p>Your dedication and hard work have paid off. We're proud to recognize your achievement with this certificate of completion.</p>
+          
+          <p>This is just the beginning of your journey. Use the skills you've learned to make an impact in your career.</p>
+          
+          <p style="margin-top: 30px;">
+            Best wishes,<br>
+            <strong>Gryphon Academy Team</strong>
+          </p>
+          
+          <hr style="margin-top: 30px; border: none; border-top: 1px solid #eee;">
+          <p style="font-size: 12px; color: #666;">Your certificate is attached. Download and share your achievement!</p>
+        </div>
+      `,
+    },
+  };
 
   const handleBgUpload = (e) => {
     const f = e.target.files?.[0];
@@ -40,8 +90,8 @@ export default function CertBatchGenerator() {
 
       const normalized = json.map((r) => {
         const keys = Object.keys(r);
-        const nameKey = keys.find(k => /name/i.test(k)) || keys[0];
-        const emailKey = keys.find(k => /email/i.test(k)) || keys[1] || "";
+        const nameKey = keys.find((k) => /name/i.test(k)) || keys[0];
+        const emailKey = keys.find((k) => /email/i.test(k)) || keys[1] || "";
         return {
           raw: r,
           name: String(r[nameKey] ?? "").trim(),
@@ -54,24 +104,18 @@ export default function CertBatchGenerator() {
     else reader.readAsBinaryString(f);
   };
 
-  // --- UPDATED PDF GENERATION (FORCE A4 STRETCH) ---
   const generatePdfForRow = async (row) => {
-    // 1. Lazy load jsPDF
     const { jsPDF } = await import("jspdf");
 
-    // 2. Force A4 Landscape Page
-    // unit: 'pt' means coordinates are in points (1/72 inch)
     const pdf = new jsPDF({
       orientation: "landscape",
       unit: "pt",
-      format: "a4", 
+      format: "a4",
     });
 
-    // Get A4 Dimensions (Should be 842 x 595)
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
 
-    // 3. Load Image to draw it
     const loadImgEl = (src) =>
       new Promise((resolve, reject) => {
         const img = new Image();
@@ -85,11 +129,8 @@ export default function CertBatchGenerator() {
     const imgEl = await loadImgEl(bgDataUrl);
     const imgType = bgDataUrl.startsWith("data:image/png") ? "PNG" : "JPEG";
 
-    // 4. Stretch Image to fill A4 exactly
-    // (0, 0) to (pageWidth, pageHeight)
     pdf.addImage(imgEl, imgType, 0, 0, pageWidth, pageHeight);
 
-    // 5. Font Settings
     try {
       pdf.setFont(fontName, fontStyle);
     } catch {
@@ -98,19 +139,15 @@ export default function CertBatchGenerator() {
     pdf.setFontSize(Number(fontSize) || 24);
     pdf.setTextColor(0, 0, 0);
 
-    // 6. Text Placement
     const text = row.name || "N/A";
     const textWidth = pdf.getTextWidth(text);
-    
-    // Center logic based on A4 width
-    const centerX = (pageWidth / 2) - (textWidth / 2);
-    
-    // User inputs
+    const centerX = pageWidth / 2 - textWidth / 2;
+
     const userX = Number(nameX);
     const userY = Number(nameY);
 
     const finalX = userX ? userX : centerX;
-    const finalY = userY ? userY : (pageHeight / 2);
+    const finalY = userY ? userY : pageHeight / 2;
 
     pdf.text(text, finalX, finalY);
 
@@ -132,7 +169,10 @@ export default function CertBatchGenerator() {
       const zip = new JSZip();
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
-        const nameSafe = (row.name || `student_${i + 1}`).replace(/[^\w\s.-]/g, "");
+        const nameSafe = (row.name || `student_${i + 1}`).replace(
+          /[^\w\s.-]/g,
+          "",
+        );
         try {
           const ab = await generatePdfForRow(row);
           zip.file(`${nameSafe}.pdf`, ab);
@@ -150,12 +190,93 @@ export default function CertBatchGenerator() {
     }
   };
 
+  const sendEmailsWithCerts = async () => {
+    if (!rows || rows.length === 0) {
+      alert("No data to send");
+      return;
+    }
+
+    setSendingEmails(true);
+    let sent = 0;
+    let failed = 0;
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row.email) {
+        console.warn(`Row ${i}: No email found`);
+        failed++;
+        continue;
+      }
+
+      try {
+        const pdfBuffer = await generatePdfForRow(row);
+        const pdfBlob = new Blob([pdfBuffer], { type: "application/pdf" });
+
+        const formData = new FormData();
+        formData.append("pdf", pdfBlob, `${row.name}_Certificate.pdf`);
+        formData.append("email", row.email);
+        formData.append("name", row.name);
+        formData.append("messageKey", selectedMessage);
+
+        const response = await fetch("/api/send-certificate", {
+          method: "POST",
+          body: formData,
+        });
+
+        if (!response.ok) {
+          console.error(`Failed to queue email for ${row.email}`);
+          failed++;
+        } else {
+          sent++;
+        }
+      } catch (err) {
+        console.error(`Error processing ${row.email}:`, err);
+        failed++;
+      }
+    }
+
+    setSendingEmails(false);
+    alert(`Queued: ${sent} | Failed: ${failed}`);
+  };
+
+  const triggerCronManually = async () => {
+    setProcessingCron(true);
+    try {
+      const response = await fetch("/api/cron/process-certificates", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${process.env.NEXT_PUBLIC_CRON_SECRET}`,
+        },
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        alert(`Error: ${errorData.error || response.statusText}`);
+        return;
+      }
+
+      const data = await response.json();
+      alert(
+        `✅ Cron Executed!\n\nProcessed: ${data.processed} certificates\nFailed: ${data.failed}\n\nMessage: ${data.message}`,
+      );
+    } catch (err) {
+      console.error("Cron trigger error:", err);
+      alert(`❌ Error triggering cron: ${err.message}`);
+    } finally {
+      setProcessingCron(false);
+    }
+  };
+
   return (
     <div className="max-w-3xl mx-auto p-6 bg-white rounded shadow">
-      <h3 className="text-xl font-semibold mb-4">Batch Certificate Generator (A4)</h3>
+      <h3 className="text-xl font-semibold mb-4">
+        Batch Certificate Generator (A4)
+      </h3>
 
       <div className="mb-4">
-        <label className="block font-medium mb-1">1) Upload certificate background</label>
+        <label className="block font-medium mb-1">
+          1) Upload certificate background
+        </label>
         <input type="file" accept="image/*" onChange={handleBgUpload} />
         {bgDataUrl && (
           <div className="mt-3">
@@ -170,43 +291,101 @@ export default function CertBatchGenerator() {
       </div>
 
       <div className="mb-4">
-        <label className="block font-medium mb-1">2) Upload Excel (.xlsx or .csv)</label>
-        <input type="file" accept=".xlsx,.xls,.csv" onChange={handleExcelUpload} />
+        <label className="block font-medium mb-1">
+          2) Upload Excel (.xlsx or .csv)
+        </label>
+        <input
+          type="file"
+          accept=".xlsx,.xls,.csv"
+          onChange={handleExcelUpload}
+        />
         <p className="text-sm text-gray-500 mt-2">Rows: {rows?.length ?? 0}</p>
       </div>
 
       <div className="mb-4 grid grid-cols-2 gap-3">
         <div>
           <label className="block text-sm">Name X (pts)</label>
-          <input value={nameX} onChange={(e) => setNameX(e.target.value)} className="w-full border p-2 rounded" />
-          <p className="text-xs text-gray-400">Leave 0 to center (Max ~842)</p>
+          <input
+            value={nameX}
+            onChange={(e) => setNameX(e.target.value)}
+            className="w-full border p-2 rounded"
+          />
+          <p className="text-xs text-gray-400">Leave 0 to center</p>
         </div>
         <div>
           <label className="block text-sm">Name Y (pts)</label>
-          <input value={nameY} onChange={(e) => setNameY(e.target.value)} className="w-full border p-2 rounded" />
+          <input
+            value={nameY}
+            onChange={(e) => setNameY(e.target.value)}
+            className="w-full border p-2 rounded"
+          />
           <p className="text-xs text-gray-400">Max ~595</p>
         </div>
         <div>
           <label className="block text-sm">Font size</label>
-          <input value={fontSize} onChange={(e) => setFontSize(e.target.value)} className="w-full border p-2 rounded" />
+          <input
+            value={fontSize}
+            onChange={(e) => setFontSize(e.target.value)}
+            className="w-full border p-2 rounded"
+          />
         </div>
         <div>
-          <label className="block text-sm">Font (times/helvetica/courier)</label>
-          <input value={fontName} onChange={(e) => setFontName(e.target.value)} className="w-full border p-2 rounded" />
+          <label className="block text-sm">Font</label>
+          <input
+            value={fontName}
+            onChange={(e) => setFontName(e.target.value)}
+            className="w-full border p-2 rounded"
+          />
         </div>
       </div>
 
+      <div className="mb-4">
+        <label className="block text-sm font-medium mb-2">
+          Email Message Template
+        </label>
+        <select
+          value={selectedMessage}
+          onChange={(e) => setSelectedMessage(e.target.value)}
+          className="w-full border p-2 rounded"
+        >
+          {Object.entries(messages).map(([key, msg]) => (
+            <option key={key} value={key}>
+              {msg.name}
+            </option>
+          ))}
+        </select>
+        <p className="text-xs text-gray-500 mt-2">
+          Selected: {messages[selectedMessage].name}
+        </p>
+      </div>
+
       <div className="flex gap-3">
-        <button onClick={generateAll} disabled={loading} className="bg-indigo-600 text-white px-4 py-2 rounded">
+        <button
+          onClick={generateAll}
+          disabled={loading}
+          className="bg-indigo-600 text-white px-4 py-2 rounded disabled:opacity-50"
+        >
           {loading ? "Generating..." : "Generate & Download ZIP"}
         </button>
-        <button onClick={() => { navigator.clipboard.writeText(JSON.stringify(rows.slice(0,3), null, 2)); }} className="bg-gray-100 px-3 rounded">
-          Copy first 3 rows (debug)
+        <button
+          onClick={sendEmailsWithCerts}
+          disabled={sendingEmails}
+          className="bg-green-600 text-white px-4 py-2 rounded disabled:opacity-50"
+        >
+          {sendingEmails ? "Queueing..." : "Queue Emails"}
+        </button>
+        <button
+          onClick={triggerCronManually}
+          disabled={processingCron}
+          className="bg-orange-600 text-white px-4 py-2 rounded disabled:opacity-50"
+        >
+          {processingCron ? "Processing..." : "🧪 Test Cron"}
         </button>
       </div>
 
       <div className="mt-4 text-sm text-gray-500">
-        Note: This forces the output to A4 Landscape (842pt x 595pt). Your image will be stretched to fit.
+        Note: This forces the output to A4 Landscape (842pt x 595pt). Queue
+        emails to send via background job.
       </div>
     </div>
   );

@@ -1,66 +1,53 @@
 import { NextResponse } from 'next/server';
-import nodemailer from 'nodemailer';
+import { Redis } from '@upstash/redis';
 
-// Initialize Nodemailer (Gmail)
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.GMAIL_USER,
-    pass: process.env.GMAIL_APP_PASSWORD,
-  },
+// Initialize Upstash Redis
+const redis = new Redis({
+  url: process.env.UPSTASH_REDIS_REST_URL,
+  token: process.env.UPSTASH_REDIS_REST_TOKEN,
 });
 
 export async function POST(req) {
   try {
     const formData = await req.formData();
-    const file = formData.get('pdf'); // Blob
+    const file = formData.get('pdf');
     const email = formData.get('email');
     const name = formData.get('name');
+    const messageKey = formData.get('messageKey') || 'message1';
 
     if (!file || !email) {
       return NextResponse.json({ error: 'Missing file or email' }, { status: 400 });
     }
 
-    // Convert Blob to Buffer for attachment
+    // Convert Blob to Buffer
     const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
+    const buffer = Buffer.from(bytes).toString('base64');
 
-    // --- SEND EMAIL WITH ATTACHMENT ---
-    // --- SEND EMAIL ---
-    const mailOptions = {
-      from: `"Gryphon Academy" <${process.env.GMAIL_USER}>`,
-      to: email,
-      subject: `Certificate of Appreciation - Gryphon Academy Training`,
-      html: `
-        <div style="font-family: sans-serif; padding: 0; margin: 0; max-width: 600px;">
-          <p>Dear <strong>${name}</strong>,</p>
-          
-          <p>We are thrilled to present you with your <strong>digital certificate</strong> in recognition of your successful completion of the training program at <strong>Gryphon Academy</strong>. This certificate is a testament to your skills and expertise, which you have diligently cultivated during your time with us.</p>
-          
-          <p>We believe that this accomplishment will serve as a stepping stone toward a brighter and more promising future in your chosen field. The skills you've gained will not only open doors to new opportunities but also empower you to stand out in a competitive job market.</p>
-          
-          <p>Wishing you all the best in your future endeavors!</p>
-          
-          <p style="margin-top: 30px;">
-            Warm regards,<br>
-            <strong>Gryphon Academy Team</strong>
-          </p>
-          
-          <hr style="margin-top: 30px; border: none; border-top: 1px solid #eee;">
-          <p style="font-size: 12px; color: #666;">Please find your certificate attached to this email.</p>
-        </div>
-      `,
-      attachments: [
-        {
-          filename: `${name}_Certificate.pdf`,
-          content: buffer,
-          contentType: 'application/pdf',
-        },
-      ],
+    // Create job ID
+    const jobId = `cert_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+
+    // Store in Redis with job details
+    const jobData = {
+      jobId,
+      buffer,
+      email,
+      name,
+      messageKey,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
     };
-    await transporter.sendMail(mailOptions);
 
-    return NextResponse.json({ success: true, message: 'Certificate sent successfully!' });
+    // Store in Redis (expire after 24 hours)
+    await redis.setex(jobId, 86400, JSON.stringify(jobData));
+
+    // Also add to a pending queue list
+    await redis.lpush('pending_certificates', jobId);
+
+    return NextResponse.json({ 
+      success: true, 
+      jobId,
+      message: 'Certificate queued for sending!' 
+    });
 
   } catch (error) {
     console.error('API Error:', error);

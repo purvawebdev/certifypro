@@ -1,5 +1,5 @@
 "use client";
-import CertBatchGenerator from "./components/certGen";
+import CertBatchGenerator from "./components/CertBatchGenerator";
 
 export default function Home() {
   return (
